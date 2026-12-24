@@ -36,6 +36,7 @@ import "C"
 
 import (
 	"bytes"
+	"context"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -49,6 +50,7 @@ import (
 )
 
 var server *core.Instance = nil
+var cancelServer context.CancelFunc
 var inboundPorts = map[int]struct{}{}
 
 // core.Instance.Close only stops the listeners, established sessions keep
@@ -97,6 +99,8 @@ func closeServer() error {
 		return nil
 	}
 
+	// Without this, a pending outbound dial can retry after the stop.
+	cancelServer()
 	err := server.Close()
 	server = nil
 	shutdownOutboundConns()
@@ -120,13 +124,16 @@ func amnezia_xray_configure(cConfig *C.char) *C.char {
 		return C.CString(err.Error())
 	}
 
-	instance, err := core.New(coreConfig)
+	ctx, cancel := context.WithCancel(context.Background())
+	instance, err := core.NewWithContext(ctx, coreConfig)
 	if err != nil {
+		cancel()
 		return C.CString(err.Error())
 	}
 
 	_ = closeServer()
 	server = instance
+	cancelServer = cancel
 	inboundPorts = inboundPortsOf(coreConfig)
 
 	return nil
